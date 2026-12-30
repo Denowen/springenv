@@ -1,0 +1,22 @@
+# Binaries
+/springenv
+/springenv.exe
+/bin/
+/dist/
+
+# Test & coverage outputs
+*.test
+*.out
+coverage.txt
+
+# OS / IDE files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Local environment files (never commit real secrets)
+.env
+.env.local
+.env.*.local

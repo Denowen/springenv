@@ -1,0 +1,154 @@
+name: "Spring Env Doc (springenv)"
+description: "Statically scan Spring Boot projects to generate or verify .env.example and README environment tables without reading secrets."
+author: "Denowen"
+branding:
+  icon: "file-text"
+  color: "green"
+
+inputs:
+  path:
+    description: "Path to the Spring Boot project directory to scan."
+    required: false
+    default: "."
+  mode:
+    description: "Execution mode: 'check' (fails CI on drift) or 'generate' (writes files)."
+    required: false
+    default: "check"
+  env-file:
+    description: "Output path for .env.example relative to path."
+    required: false
+    default: ".env.example"
+  readme-file:
+    description: "Path to README file relative to path."
+    required: false
+    default: "README.md"
+  update-readme:
+    description: "Update or validate the environment variable table inside README."
+    required: false
+    default: "false"
+  strict-secrets:
+    description: "Fail with exit code 1 if any hardcoded sensitive default is detected."
+    required: false
+    default: "false"
+  include-tests:
+    description: "Include src/test and test directories when scanning."
+    required: false
+    default: "false"
+  config-properties:
+    description: "Enable @ConfigurationProperties static scanning."
+    required: false
+    default: "true"
+  go-version:
+    description: "Go version used to compile springenv."
+    required: false
+    default: "1.24"
+  args:
+    description: "Additional CLI arguments passed to springenv."
+    required: false
+    default: ""
+
+outputs:
+  drift-detected:
+    description: "Whether drift was detected ('true' or 'false')."
+    value: ${{ steps.run.outputs.drift-detected }}
+  var-count:
+    description: "Total number of discovered environment variables."
+    value: ${{ steps.run.outputs.var-count }}
+  warning-count:
+    description: "Total number of warnings emitted during scanning."
+    value: ${{ steps.run.outputs.warning-count }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: ${{ inputs.go-version }}
+        cache: false
+
+    - name: Build springenv
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        cd "$ACTION_PATH"
+        if [ "${RUNNER_OS:-}" = "Windows" ]; then
+          BIN="${RUNNER_TEMP}/springenv.exe"
+        else
+          BIN="${RUNNER_TEMP}/springenv"
+        fi
+        go build -o "$BIN" ./cmd/springenv
+
+    - name: Run springenv
+      id: run
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_ENV_FILE: ${{ inputs.env-file }}
+        INPUT_README_FILE: ${{ inputs.readme-file }}
+        INPUT_UPDATE_README: ${{ inputs.update-readme }}
+        INPUT_STRICT_SECRETS: ${{ inputs.strict-secrets }}
+        INPUT_INCLUDE_TESTS: ${{ inputs.include-tests }}
+        INPUT_CONFIG_PROPERTIES: ${{ inputs.config-properties }}
+        INPUT_ARGS: ${{ inputs.args }}
+      run: |
+        if [ "${RUNNER_OS:-}" = "Windows" ]; then
+          BIN="${RUNNER_TEMP}/springenv.exe"
+        else
+          BIN="${RUNNER_TEMP}/springenv"
+        fi
+
+        if [ "$INPUT_MODE" != "check" ] && [ "$INPUT_MODE" != "generate" ]; then
+          echo "::error::Invalid mode '${INPUT_MODE}'. Expected 'check' or 'generate'."
+          exit 2
+        fi
+
+        COMMON_FLAGS=()
+        if [ "$INPUT_INCLUDE_TESTS" = "true" ]; then
+          COMMON_FLAGS+=("--include-tests")
+        fi
+        if [ "$INPUT_CONFIG_PROPERTIES" = "false" ]; then
+          COMMON_FLAGS+=("--no-config-properties")
+        fi
+        if [ -n "$INPUT_ARGS" ]; then
+          read -r -a EXTRA <<< "$INPUT_ARGS"
+          COMMON_FLAGS+=("${EXTRA[@]}")
+        fi
+
+        # Collect counts via JSON scan using the same flags as the main invocation.
+        SCAN_JSON="$("$BIN" scan --format json "${COMMON_FLAGS[@]}" "$INPUT_PATH" 2>/dev/null || true)"
+        if command -v jq >/dev/null 2>&1 && [ -n "$SCAN_JSON" ]; then
+          VAR_COUNT="$(printf '%s' "$SCAN_JSON" | jq -r '.variables | length')"
+          WARN_COUNT="$(printf '%s' "$SCAN_JSON" | jq -r '(.warnings // []) | length')"
+        else
+          VAR_COUNT="0"
+          WARN_COUNT="0"
+        fi
+        echo "var-count=${VAR_COUNT}" >> "$GITHUB_OUTPUT"
+        echo "warning-count=${WARN_COUNT}" >> "$GITHUB_OUTPUT"
+
+        CMD_ARGS=("$INPUT_MODE" "--github-annotations" "--env-out" "$INPUT_ENV_FILE" "--readme" "$INPUT_README_FILE")
+        if [ "$INPUT_UPDATE_README" = "true" ]; then
+          CMD_ARGS+=("--update-readme")
+        fi
+        if [ "$INPUT_STRICT_SECRETS" = "true" ]; then
+          CMD_ARGS+=("--strict-secrets")
+        fi
+        CMD_ARGS+=("${COMMON_FLAGS[@]}" "$INPUT_PATH")
+
+        OUT_LOG="${RUNNER_TEMP}/springenv-output.log"
+        set +e
+        "$BIN" "${CMD_ARGS[@]}" 2>&1 | tee "$OUT_LOG"
+        EXIT_CODE=${PIPESTATUS[0]}
+        set -e
+
+        if [ "$INPUT_MODE" = "check" ] && grep -q "DRIFT detected" "$OUT_LOG"; then
+          echo "drift-detected=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "drift-detected=false" >> "$GITHUB_OUTPUT"
+        fi
+
+        rm -f "$OUT_LOG"
+        exit "$EXIT_CODE"

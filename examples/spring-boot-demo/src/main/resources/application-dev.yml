@@ -1,0 +1,4 @@
+app:
+  dev:
+    # Seed sample data on startup in development
+    seed-data: ${DEV_SEED_DATA:true}

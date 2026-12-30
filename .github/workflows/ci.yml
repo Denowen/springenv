@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-and-verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Run unit and integration tests (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: go test -race -cover ./...
+
+      - name: Run unit and integration tests (Windows)
+        if: runner.os == 'Windows'
+        run: go test -cover ./...
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Build binary (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: go build -o springenv ./cmd/springenv
+
+      - name: Build binary (Windows)
+        if: runner.os == 'Windows'
+        run: go build -o springenv.exe ./cmd/springenv
+
+      - name: Verify demo project has no drift (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: ./springenv check examples/spring-boot-demo --update-readme
+
+      - name: Verify demo project has no drift (Windows)
+        if: runner.os == 'Windows'
+        run: ./springenv.exe check examples/spring-boot-demo --update-readme
+
+  test-action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run local composite action on demo project
+        id: springenv
+        uses: ./
+        with:
+          path: examples/spring-boot-demo
+          mode: check
+          update-readme: "true"
+
+      - name: Assert action outputs
+        shell: bash
+        env:
+          DRIFT: ${{ steps.springenv.outputs.drift-detected }}
+          VARS: ${{ steps.springenv.outputs.var-count }}
+        run: |
+          if [ "$DRIFT" != "false" ]; then
+            echo "::error::Expected drift-detected=false, got '${DRIFT}'"
+            exit 1
+          fi
+          if [ "$VARS" != "20" ]; then
+            echo "::error::Expected var-count=20, got '${VARS}'"
+            exit 1
+          fi

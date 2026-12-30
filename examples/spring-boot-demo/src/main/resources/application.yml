@@ -1,0 +1,27 @@
+spring:
+  application:
+    name: spring-boot-demo
+  datasource:
+    # PostgreSQL database connection URL
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:orders}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD} # Required database password
+  redis:
+    url: ${REDIS_URL:redis://localhost:6379}
+    cache-host: ${CACHE_HOST:${REDIS_HOST:localhost}}
+
+app:
+  name: ${spring.application.name}
+  mail:
+    smtp-port: 587
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+  datasource:
+    hikari:
+      # Production connection pool size
+      maximum-pool-size: ${DB_POOL_SIZE:20}
+  management:
+    api-key: ${METRICS_API_KEY:prod-secret-demo-key}
